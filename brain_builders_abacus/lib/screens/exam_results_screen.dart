@@ -298,13 +298,16 @@ class _ExamResultsScreenState extends State<ExamResultsScreen> {
                                 
                                 final String quizTitle = attempt['quiz_title'] ?? 'Quiz';
                                 final String courseName = attempt['course_name'] ?? 'General';
+                                final String targetLevel = attempt['target_level'] ?? '';
                                 final String completedAt = attempt['completed_at'] ?? '';
                                 final String quizType = attempt['quiz_type'] ?? 'practice';
                                 final bool isPublished = (attempt['is_results_published'] ?? 0) == 1 || quizType == 'practice';
 
+                                final levelPrefix = targetLevel.isNotEmpty ? '$targetLevel • ' : '';
+
                                 return _buildExamResultTile(
                                   title: quizTitle,
-                                  subtitle: '$courseName | ${quizType == 'exam' ? 'Official Exam' : 'Practice Quiz'}',
+                                  subtitle: '$levelPrefix$courseName | ${quizType == 'exam' ? 'Official Exam' : 'Practice Quiz'}',
                                   date: completedAt.isNotEmpty ? _formatDate(completedAt) : 'Date N/A',
                                   score: isPublished ? '$pctInt%' : '🔒 Pending',
                                   scoreDetail: isPublished ? 'Score: $score/$total' : 'Pending Admin Publish',

@@ -53,6 +53,36 @@ const isAdmin = (req, res, next) => {
   }
 };
 
+// Optional JWT authentication helper (attaches req.user if token present)
+const optionalAuthenticateToken = (req, res, next) => {
+  const authHeader = req.headers['authorization'];
+  const token = authHeader && authHeader.split(' ')[1];
+  if (!token) {
+    return next();
+  }
+  jwt.verify(token, JWT_SECRET, (err, user) => {
+    if (!err && user) {
+      req.user = user;
+    }
+    next();
+  });
+};
+
+// Helper function to resolve user's level
+const getUserLevel = async (user) => {
+  if (!user) return null;
+  if (user.level) return user.level;
+  try {
+    const [rows] = await db.query('SELECT level FROM users WHERE id = ?', [user.id]);
+    if (rows.length > 0) {
+      return rows[0].level;
+    }
+  } catch (err) {
+    console.error('Error fetching user level:', err);
+  }
+  return null;
+};
+
 // ==========================================
 // 1. AUTHENTICATION ENDPOINTS
 // ==========================================
@@ -131,7 +161,7 @@ app.post('/api/auth/login', async (req, res) => {
 
     // Sign JWT
     const token = jwt.sign(
-      { id: user.id, email: user.email, role: user.role, name: user.full_name },
+      { id: user.id, email: user.email, role: user.role, level: user.level, name: user.full_name },
       JWT_SECRET,
       { expiresIn: '7d' }
     );
@@ -484,7 +514,7 @@ app.delete('/api/announcements/:id', authenticateToken, isAdmin, async (req, res
 // ==========================================
 
 // Get all quizzes
-app.get('/api/quizzes', async (req, res) => {
+app.get('/api/quizzes', optionalAuthenticateToken, async (req, res) => {
   const { course_id, type, target_level, is_active } = req.query;
   try {
     let sql = `
@@ -504,13 +534,20 @@ app.get('/api/quizzes', async (req, res) => {
       conditions.push('q.type = ?');
       params.push(type);
     }
-    if (target_level) {
-      conditions.push('(q.target_level = ? OR q.target_level = "All Levels")');
-      params.push(target_level);
-    }
     if (is_active !== undefined) {
       conditions.push('q.is_active = ?');
       params.push(is_active === 'true' || is_active === '1' ? 1 : 0);
+    }
+
+    if (req.user && req.user.role === 'student') {
+      const studentLevel = await getUserLevel(req.user);
+      if (studentLevel) {
+        conditions.push('(LOWER(q.target_level) = LOWER(?) OR LOWER(q.target_level) = "all levels")');
+        params.push(studentLevel);
+      }
+    } else if (target_level) {
+      conditions.push('(LOWER(q.target_level) = LOWER(?) OR LOWER(q.target_level) = "all levels")');
+      params.push(target_level);
     }
 
     if (conditions.length > 0) {
@@ -529,9 +566,33 @@ app.get('/api/quizzes', async (req, res) => {
 // Get quiz questions
 app.get('/api/quizzes/:id/questions', authenticateToken, async (req, res) => {
   try {
+    const quizId = req.params.id;
+    const [quizRows] = await db.query(
+      'SELECT id, target_level, is_active FROM quizzes WHERE id = ?',
+      [quizId]
+    );
+    if (quizRows.length === 0) {
+      return res.status(404).json({ error: 'Quiz not found' });
+    }
+
+    const quiz = quizRows[0];
+    if (req.user && req.user.role === 'student') {
+      if (!quiz.is_active) {
+        return res.status(403).json({ error: 'This assessment is currently inactive.' });
+      }
+      const studentLevel = await getUserLevel(req.user);
+      const targetLevel = quiz.target_level || 'All Levels';
+      if (
+        targetLevel.toLowerCase() !== 'all levels' &&
+        (!studentLevel || targetLevel.toLowerCase() !== studentLevel.toLowerCase())
+      ) {
+        return res.status(403).json({ error: 'Access denied. Assessment is not for your assigned level.' });
+      }
+    }
+
     const [questions] = await db.query(
       'SELECT id, quiz_id, question_text, option_a, option_b, option_c, option_d, correct_option FROM questions WHERE quiz_id = ? ORDER BY id ASC',
-      [req.params.id]
+      [quizId]
     );
     res.json(questions);
   } catch (err) {
@@ -749,9 +810,25 @@ app.post('/api/quiz-attempts', authenticateToken, async (req, res) => {
     return res.status(400).json({ error: 'All score details are required' });
   }
   try {
+    const [quizRows] = await db.query('SELECT type, target_level, is_active FROM quizzes WHERE id = ?', [quiz_id]);
+    if (quizRows.length === 0) {
+      return res.status(404).json({ error: 'Quiz not found' });
+    }
+
+    const quiz = quizRows[0];
+    if (req.user && req.user.role === 'student') {
+      const studentLevel = await getUserLevel(req.user);
+      const targetLevel = quiz.target_level || 'All Levels';
+      if (
+        targetLevel.toLowerCase() !== 'all levels' &&
+        (!studentLevel || targetLevel.toLowerCase() !== studentLevel.toLowerCase())
+      ) {
+        return res.status(403).json({ error: 'Access denied. You cannot submit attempts for an assessment outside your assigned level.' });
+      }
+    }
+
     // Check if quiz is an exam and enforce one-time submission rule
-    const [quizRows] = await db.query('SELECT type FROM quizzes WHERE id = ?', [quiz_id]);
-    if (quizRows.length > 0 && quizRows[0].type === 'exam') {
+    if (quiz.type === 'exam') {
       const [existingAttempts] = await db.query(
         'SELECT id FROM quiz_attempts WHERE user_id = ? AND quiz_id = ? LIMIT 1',
         [req.user.id, quiz_id]
@@ -838,8 +915,14 @@ app.get('/api/quizzes/incomplete/:userId', authenticateToken, async (req, res) =
       sql += ' AND q.type = ?';
       params.push(type);
     }
-    if (target_level) {
-      sql += ' AND (q.target_level = ? OR q.target_level = "All Levels")';
+    if (req.user.role === 'student') {
+      const studentLevel = await getUserLevel(req.user);
+      if (studentLevel) {
+        sql += ' AND (LOWER(q.target_level) = LOWER(?) OR LOWER(q.target_level) = "all levels")';
+        params.push(studentLevel);
+      }
+    } else if (target_level) {
+      sql += ' AND (LOWER(q.target_level) = LOWER(?) OR LOWER(q.target_level) = "all levels")';
       params.push(target_level);
     }
     sql += ' GROUP BY q.id, c.name ORDER BY q.id DESC';

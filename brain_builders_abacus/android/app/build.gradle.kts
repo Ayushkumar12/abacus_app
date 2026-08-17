@@ -46,7 +46,12 @@ android {
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("release")
+            val storeFileProp = keystoreProperties["storeFile"] as String?
+            signingConfig = if (storeFileProp != null) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }

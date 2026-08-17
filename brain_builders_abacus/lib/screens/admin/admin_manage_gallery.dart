@@ -354,8 +354,17 @@ class _AdminManageGalleryState extends State<AdminManageGallery> {
                                           )
                                         : (item.imageUrl.isNotEmpty
                                             ? Image.network(
-                                                item.imageUrl,
+                                                ApiService.formatUrl(item.imageUrl),
                                                 fit: BoxFit.cover,
+                                                loadingBuilder: (ctx, child, progress) {
+                                                  if (progress == null) return child;
+                                                  return Container(
+                                                    color: Colors.grey.shade100,
+                                                    child: const Center(
+                                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                                    ),
+                                                  );
+                                                },
                                                 errorBuilder: (ctx, err, stack) => Container(
                                                   color: Colors.grey.shade200,
                                                   child: const Icon(Icons.broken_image, color: Colors.grey),

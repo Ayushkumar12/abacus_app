@@ -19,6 +19,7 @@ class _AdminManageQuizzesState extends State<AdminManageQuizzes> {
   List<StudentLevelModel> _levels = [];
   bool _isLoading = true;
   String _selectedFilterType = 'all'; // 'all', 'practice', 'exam'
+  String _selectedFilterLevel = 'all'; // 'all', 'Level 1' .. 'Level 8'
 
   @override
   void initState() {
@@ -53,9 +54,12 @@ class _AdminManageQuizzesState extends State<AdminManageQuizzes> {
     int selectedCourseId = quiz?.courseId ?? (_courses.isNotEmpty ? _courses.first.id : 1);
     String selectedType = quiz?.type ?? 'practice'; // 'practice' or 'exam'
     
-    List<String> levelNames = _levels.map((l) => l.name).toList();
+    List<String> levelNames = _levels
+        .map((l) => l.name)
+        .where((n) => !n.toLowerCase().contains('all level'))
+        .toList();
     if (levelNames.isEmpty) {
-      levelNames = ['Level 1 (Junior)', 'Level 2 (Basic)', 'Level 3 (Intermediate)', 'Level 4 (Advanced)', 'All Levels'];
+      levelNames = ['Level 1', 'Level 2', 'Level 3', 'Level 4', 'Level 5', 'Level 6', 'Level 7', 'Level 8'];
     }
     String selectedLevel = quiz?.targetLevel ?? levelNames.first;
     if (!levelNames.contains(selectedLevel)) {
@@ -366,8 +370,11 @@ class _AdminManageQuizzesState extends State<AdminManageQuizzes> {
   @override
   Widget build(BuildContext context) {
     final filteredList = _quizzes.where((q) {
-      if (_selectedFilterType == 'practice') return q.type == 'practice';
-      if (_selectedFilterType == 'exam') return q.type == 'exam';
+      if (_selectedFilterType == 'practice' && q.type != 'practice') return false;
+      if (_selectedFilterType == 'exam' && q.type != 'exam') return false;
+      if (_selectedFilterLevel != 'all') {
+        if (!QuizModel.isStrictLevelMatch(_selectedFilterLevel, q.targetLevel)) return false;
+      }
       return true;
     }).toList();
 
@@ -384,7 +391,7 @@ class _AdminManageQuizzesState extends State<AdminManageQuizzes> {
               // Filter Segment (All, Practice, Exam)
               Container(
                 color: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 child: Row(
                   children: [
                     _buildFilterChip('all', 'All Items'),
@@ -395,11 +402,29 @@ class _AdminManageQuizzesState extends State<AdminManageQuizzes> {
                   ],
                 ),
               ),
+              // Level Filter Segment (All Levels, Level 1..8)
+              Container(
+                color: Colors.white,
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _buildLevelFilterChip('all', 'All Levels'),
+                      const SizedBox(width: 6),
+                      for (int lvl = 1; lvl <= 8; lvl++) ...[
+                        _buildLevelFilterChip('Level $lvl', 'Level $lvl'),
+                        const SizedBox(width: 6),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
               Expanded(
                 child: RefreshIndicator(
                   onRefresh: _fetchQuizzesAndCourses,
                   child: filteredList.isEmpty
-                      ? const Center(child: Text('No items found.'))
+                      ? const Center(child: Text('No items found for this level and type.'))
                       : ListView.builder(
                           padding: const EdgeInsets.all(16),
                           itemCount: filteredList.length,
@@ -449,6 +474,11 @@ class _AdminManageQuizzesState extends State<AdminManageQuizzes> {
                                                 spacing: 6,
                                                 runSpacing: 4,
                                                 children: [
+                                                  _buildBadgeChip(
+                                                    label: quiz.targetLevel,
+                                                    bgColor: const Color(0xFFEFF6FF),
+                                                    textColor: const Color(0xFF007AFF),
+                                                  ),
                                                   _buildBadgeChip(
                                                     label: quiz.type.toUpperCase(),
                                                     bgColor: isExam ? Colors.blue.shade100 : Colors.orange.shade100,
@@ -661,6 +691,28 @@ class _AdminManageQuizzesState extends State<AdminManageQuizzes> {
       backgroundColor: const Color(0xFFF1F5F9),
       onSelected: (val) {
         if (val) setState(() => _selectedFilterType = key);
+      },
+    );
+  }
+
+  Widget _buildLevelFilterChip(String key, String label) {
+    final isSelected = _selectedFilterLevel == key;
+    return ChoiceChip(
+      label: Text(
+        label,
+        style: TextStyle(
+          color: isSelected ? Colors.white : const Color(0xFF1E293B),
+          fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+          fontSize: 11,
+        ),
+      ),
+      selected: isSelected,
+      selectedColor: const Color(0xFF007AFF),
+      backgroundColor: const Color(0xFFF1F5F9),
+      visualDensity: VisualDensity.compact,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      onSelected: (val) {
+        if (val) setState(() => _selectedFilterLevel = key);
       },
     );
   }

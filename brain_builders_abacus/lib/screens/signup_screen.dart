@@ -21,10 +21,14 @@ class _SignUpScreenState extends State<SignUpScreen> {
   
   String? _selectedLevel;
   List<String> _levels = [
-    'Level 1 (Junior)',
-    'Level 2 (Basic)',
-    'Level 3 (Intermediate)',
-    'Level 4 (Advanced)',
+    'Level 1',
+    'Level 2',
+    'Level 3',
+    'Level 4',
+    'Level 5',
+    'Level 6',
+    'Level 7',
+    'Level 8',
   ];
 
   bool _obscurePassword = true;
@@ -41,7 +45,13 @@ class _SignUpScreenState extends State<SignUpScreen> {
       final fetched = await ApiService().getStudentLevels();
       if (fetched.isNotEmpty && mounted) {
         setState(() {
-          _levels = fetched.map((l) => l.name).toList();
+          _levels = fetched
+              .map((l) => l.name)
+              .where((name) => !name.toLowerCase().contains('all level'))
+              .toList();
+          if (_levels.isEmpty) {
+            _levels = ['Level 1', 'Level 2', 'Level 3', 'Level 4', 'Level 5', 'Level 6', 'Level 7', 'Level 8'];
+          }
         });
       }
     } catch (_) {}

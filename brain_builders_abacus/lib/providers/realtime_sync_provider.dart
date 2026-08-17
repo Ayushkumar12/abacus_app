@@ -100,6 +100,9 @@ class RealtimeSyncProvider extends ChangeNotifier {
       wsUrl = wsUrl.replaceFirst('http://', 'ws://');
     }
     
+    if (wsUrl.endsWith('/abacus-api')) {
+      return wsUrl.replaceFirst('/abacus-api', '/abacus-ws');
+    }
     if (wsUrl.endsWith('/api')) {
       wsUrl = wsUrl.substring(0, wsUrl.length - 4);
     }

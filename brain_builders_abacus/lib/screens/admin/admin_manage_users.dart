@@ -79,9 +79,12 @@ class _AdminManageUsersState extends State<AdminManageUsers> {
     String selectedStatus = user?.status ?? 'approved';
     
     // Determine level value
-    List<String> levelOptions = _levels.map((l) => l.name).toList();
+    List<String> levelOptions = _levels
+        .map((l) => l.name)
+        .where((n) => !n.toLowerCase().contains('all level'))
+        .toList();
     if (levelOptions.isEmpty) {
-      levelOptions = ['Level 1 (Junior)', 'Level 2 (Basic)', 'Level 3 (Intermediate)', 'Level 4 (Advanced)', 'All Levels'];
+      levelOptions = ['Level 1', 'Level 2', 'Level 3', 'Level 4', 'Level 5', 'Level 6', 'Level 7', 'Level 8'];
     }
     String selectedLevel = user?.level ?? levelOptions.first;
     if (!levelOptions.contains(selectedLevel)) {
