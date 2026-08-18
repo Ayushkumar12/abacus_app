@@ -1,3 +1,5 @@
+import '../services/api_service.dart';
+
 class GalleryItemModel {
   final int id;
   final String imageUrl;
@@ -11,8 +13,8 @@ class GalleryItemModel {
 
   factory GalleryItemModel.fromJson(Map<String, dynamic> json) {
     return GalleryItemModel(
-      id: json['id'],
-      imageUrl: json['image_url'] ?? '',
+      id: json['id'] is int ? json['id'] : int.tryParse(json['id'].toString()) ?? 0,
+      imageUrl: ApiService.formatUrl(json['image_url']),
       caption: json['caption'] ?? '',
     );
   }

@@ -38,11 +38,13 @@ class _PracticeScreenState extends State<PracticeScreen> {
     });
     try {
       final auth = Provider.of<AuthProvider>(context, listen: false);
-      final userId = auth.currentUser?.id;
+      final user = auth.currentUser;
+      final userId = user?.id;
+      final userLevel = user?.level;
 
-      final quizzesFuture = _apiService.getQuizzes(type: 'practice');
+      final quizzesFuture = _apiService.getQuizzes(type: 'practice', targetLevel: userLevel);
       final incompletesFuture = userId != null
-          ? _apiService.getIncompleteQuizzes(userId, type: 'practice')
+          ? _apiService.getIncompleteQuizzes(userId, type: 'practice', targetLevel: userLevel)
           : Future.value(<QuizModel>[]);
       final statsFuture = userId != null
           ? _apiService.getQuizStats(userId)
@@ -80,6 +82,43 @@ class _PracticeScreenState extends State<PracticeScreen> {
     }
   }
 
+  void _openQuiz(QuizModel quiz) {
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    final user = auth.currentUser;
+    if (user != null && user.role != 'admin') {
+      if (!QuizModel.isStrictLevelMatch(user.level, quiz.targetLevel)) {
+        final studentCanonical = QuizModel.getCanonicalLevel(user.level) ?? user.level;
+        final quizCanonical = QuizModel.getCanonicalLevel(quiz.targetLevel) ?? quiz.targetLevel;
+        showDialog(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+            title: const Row(
+              children: [
+                Icon(Icons.lock, color: Colors.orange),
+                SizedBox(width: 8),
+                Text('Access Restricted', style: TextStyle(fontWeight: FontWeight.bold)),
+              ],
+            ),
+            content: Text('This practice quiz is strictly for Level $quizCanonical students.\nYour enrolled level is Level $studentCanonical.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('OK', style: TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+    }
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => QuizScreen(quiz: quiz)),
+    ).then((_) => _loadAll());
+  }
+
   bool _isQuizCompleted(QuizModel quiz) {
     final stats = _quizStats[quiz.id];
     if (stats != null) {
@@ -107,7 +146,15 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final displayQuizzes = _quizzes.where((q) => q.type == 'practice').toList();
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    final user = auth.currentUser;
+    final displayQuizzes = _quizzes.where((q) {
+      if (q.type != 'practice') return false;
+      if (user != null && user.role != 'admin') {
+        return QuizModel.isStrictLevelMatch(user.level, q.targetLevel);
+      }
+      return true;
+    }).toList();
 
     return Scaffold(
       backgroundColor: const Color(0xFF007AFF),
@@ -144,8 +191,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
-                            children: const [
-                              Text(
+                            children: [
+                              const Text(
                                 'Practice',
                                 style: TextStyle(
                                   color: Colors.white,
@@ -154,8 +201,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                   letterSpacing: 0.2,
                                 ),
                               ),
-                              SizedBox(height: 4),
-                              Text(
+                              const SizedBox(height: 4),
+                              const Text(
                                 'Practice daily and improve\nyour skills',
                                 style: TextStyle(
                                   color: Colors.white,
@@ -164,6 +211,32 @@ class _PracticeScreenState extends State<PracticeScreen> {
                                   height: 1.35,
                                 ),
                               ),
+                              if (user != null && user.role != 'admin') ...[
+                                const SizedBox(height: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.2),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(color: Colors.white.withValues(alpha: 0.35)),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.school, color: Colors.white, size: 14),
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        'Your Level: ${user.level}',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                           Container(
@@ -412,48 +485,71 @@ class _PracticeScreenState extends State<PracticeScreen> {
         borderRadius: BorderRadius.circular(24),
         child: InkWell(
           borderRadius: BorderRadius.circular(24),
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(builder: (context) => QuizScreen(quiz: quiz)),
-            ).then((_) => _loadAll());
-          },
+          onTap: () => _openQuiz(quiz),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Completed Tag Row if completed
-              if (isCompleted)
-                Container(
-                  margin: const EdgeInsets.only(bottom: 6),
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE8F5E9),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFFA5D6A7)),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: const [
-                      Icon(Icons.check_circle, color: Color(0xFF2E7D32), size: 12),
-                      SizedBox(width: 4),
-                      Text(
-                        'Completed ✓',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF2E7D32),
+              // Level and Status Row
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEFF6FF),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFBFDBFE)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.workspace_premium_rounded, color: Color(0xFF007AFF), size: 12),
+                        const SizedBox(width: 3),
+                        Text(
+                          quiz.targetLevel,
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF007AFF),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
+                  if (isCompleted)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE8F5E9),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFA5D6A7)),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.check_circle, color: Color(0xFF2E7D32), size: 11),
+                          SizedBox(width: 3),
+                          Text(
+                            'Done',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF2E7D32),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
 
               // Illustration
               Expanded(
                 child: Center(
                   child: Image.asset(
                     imageAsset,
-                    height: 120,
+                    height: 110,
                     cacheHeight: 250,
                     fit: BoxFit.contain,
                     errorBuilder: (context, error, stackTrace) => Icon(
@@ -549,12 +645,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
         borderRadius: BorderRadius.circular(20),
         child: InkWell(
           borderRadius: BorderRadius.circular(20),
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(builder: (context) => QuizScreen(quiz: quiz)),
-            ).then((_) => _loadAll());
-          },
+          onTap: () => _openQuiz(quiz),
           child: Padding(
             padding: const EdgeInsets.all(14.0),
             child: Row(
@@ -631,14 +722,35 @@ class _PracticeScreenState extends State<PracticeScreen> {
                           ],
                         ],
                       ),
-                      const SizedBox(height: 3),
-                      Text(
-                        '${quiz.numQuestions > 0 ? quiz.numQuestions : 10} Questions${isCompleted ? ' • Completed ✓' : ''}',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: isCompleted ? const Color(0xFF2E7D32) : const Color(0xFF94A3B8),
-                          fontWeight: FontWeight.w600,
-                        ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEFF6FF),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: const Color(0xFFBFDBFE)),
+                            ),
+                            child: Text(
+                              quiz.targetLevel,
+                              style: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF007AFF),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '${quiz.numQuestions > 0 ? quiz.numQuestions : 10} Questions${isCompleted ? ' • Completed ✓' : ''}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: isCompleted ? const Color(0xFF2E7D32) : const Color(0xFF94A3B8),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),

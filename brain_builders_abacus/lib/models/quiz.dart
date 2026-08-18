@@ -20,10 +20,28 @@ class QuizModel {
     required this.numQuestions,
     required this.timeLimit,
     this.type = 'practice',
-    this.targetLevel = 'All Levels',
+    this.targetLevel = 'Level 1',
     this.isActive = true,
     this.isResultsPublished = false,
   });
+
+  static int? getCanonicalLevel(String? levelStr) {
+    if (levelStr == null || levelStr.trim().isEmpty) return null;
+    final match = RegExp(r'level\s*([1-8])', caseSensitive: false).firstMatch(levelStr) ??
+                  RegExp(r'\b([1-8])\b').firstMatch(levelStr);
+    if (match != null) {
+      return int.tryParse(match.group(1)!);
+    }
+    return null;
+  }
+
+  static bool isStrictLevelMatch(String? studentLevel, String? targetLevel) {
+    final s = getCanonicalLevel(studentLevel);
+    final t = getCanonicalLevel(targetLevel);
+    if (s != null && t != null) return s == t;
+    if (studentLevel == null || targetLevel == null) return false;
+    return studentLevel.trim().toLowerCase() == targetLevel.trim().toLowerCase();
+  }
 
   factory QuizModel.fromJson(Map<String, dynamic> json) {
     final activeVal = json['is_active'];
@@ -67,7 +85,7 @@ class QuizModel {
       numQuestions: numQuestions,
       timeLimit: json['time_limit'] ?? 120, // default 120s (2 minutes)
       type: json['type'] ?? 'practice',
-      targetLevel: json['target_level'] ?? 'All Levels',
+      targetLevel: json['target_level'] ?? 'Level 1',
       isActive: activeBool,
       isResultsPublished: pubBool,
     );

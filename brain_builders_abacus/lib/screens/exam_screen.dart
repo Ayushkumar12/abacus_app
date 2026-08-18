@@ -32,10 +32,12 @@ class _ExamScreenState extends State<ExamScreen> {
   Future<void> _fetchCoursesAndExams() async {
     try {
       final auth = Provider.of<AuthProvider>(context, listen: false);
-      final userId = auth.currentUser?.id;
+      final user = auth.currentUser;
+      final userId = user?.id;
+      final userLevel = user?.level;
 
       final coursesFuture = _apiService.getCourses();
-      final examsFuture = _apiService.getQuizzes(type: 'exam');
+      final examsFuture = _apiService.getQuizzes(type: 'exam', targetLevel: userLevel);
       final attemptsFuture = userId != null
           ? _apiService.getUserAttempts(userId)
           : Future.value(<dynamic>[]);
@@ -80,17 +82,28 @@ class _ExamScreenState extends State<ExamScreen> {
   QuizModel? _findExamForCourse(CourseModel course) {
     if (_examQuizzes.isEmpty) return null;
 
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    final user = auth.currentUser;
+    final userLevel = user?.level;
+
+    // Filter exams for student's enrolled level if not admin
+    final levelFiltered = (user != null && user.role != 'admin' && userLevel != null)
+        ? _examQuizzes.where((q) => QuizModel.isStrictLevelMatch(userLevel, q.targetLevel)).toList()
+        : _examQuizzes;
+
+    if (levelFiltered.isEmpty) return null;
+
     // 1. Try matching active exam by courseId
-    final activeById = _examQuizzes.where((q) => q.courseId == course.id && q.isActive).toList();
+    final activeById = levelFiltered.where((q) => q.courseId == course.id && q.isActive).toList();
     if (activeById.isNotEmpty) return activeById.first;
 
     // 2. Try matching any exam by courseId
-    final anyById = _examQuizzes.where((q) => q.courseId == course.id).toList();
+    final anyById = levelFiltered.where((q) => q.courseId == course.id).toList();
     if (anyById.isNotEmpty) return anyById.first;
 
     // 3. Try matching active exam by course name or title substring
     final cName = course.name.toLowerCase().trim();
-    final activeByName = _examQuizzes.where((q) {
+    final activeByName = levelFiltered.where((q) {
       final qTitle = q.title.toLowerCase();
       final qCourse = q.courseName.toLowerCase();
       return (qCourse.contains(cName) || qTitle.contains(cName) || cName.contains(qCourse)) && q.isActive;
@@ -98,7 +111,7 @@ class _ExamScreenState extends State<ExamScreen> {
     if (activeByName.isNotEmpty) return activeByName.first;
 
     // 4. Try matching any exam by course name or title substring
-    final anyByName = _examQuizzes.where((q) {
+    final anyByName = levelFiltered.where((q) {
       final qTitle = q.title.toLowerCase();
       final qCourse = q.courseName.toLowerCase();
       return qCourse.contains(cName) || qTitle.contains(cName) || cName.contains(qCourse);
@@ -143,9 +156,39 @@ class _ExamScreenState extends State<ExamScreen> {
   void _startExam(QuizModel? quiz, String courseName) {
     if (quiz == null || quiz.id == 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No exam available for $courseName at the moment.')),
+        SnackBar(content: Text('No exam available for $courseName at your level.')),
       );
       return;
+    }
+
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    final user = auth.currentUser;
+    if (user != null && user.role != 'admin') {
+      if (!QuizModel.isStrictLevelMatch(user.level, quiz.targetLevel)) {
+        final studentCanonical = QuizModel.getCanonicalLevel(user.level) ?? user.level;
+        final quizCanonical = QuizModel.getCanonicalLevel(quiz.targetLevel) ?? quiz.targetLevel;
+        showDialog(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+            title: const Row(
+              children: [
+                Icon(Icons.lock, color: Colors.red),
+                SizedBox(width: 8),
+                Text('Access Restricted', style: TextStyle(fontWeight: FontWeight.bold)),
+              ],
+            ),
+            content: Text('This exam is strictly for Level $quizCanonical students.\nYour enrolled level is Level $studentCanonical.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('OK', style: TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
     }
 
     if (_takenQuizIds.contains(quiz.id)) {
@@ -199,44 +242,76 @@ class _ExamScreenState extends State<ExamScreen> {
                     width: double.infinity,
                     color: const Color(0xFF007AFF),
                     padding: const EdgeInsets.only(top: 55, left: 24, right: 24, bottom: 28),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Column(
+                    child: Builder(
+                      builder: (ctx) {
+                        final auth = Provider.of<AuthProvider>(ctx, listen: false);
+                        final user = auth.currentUser;
+                        return Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: const [
-                            Text(
-                              'Exam',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 30,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: -0.5,
-                              ),
+                          children: [
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Text(
+                                  'Exam',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 30,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: -0.5,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                const Text(
+                                  'Explore our courses and\nstart your learning journey',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                    height: 1.3,
+                                  ),
+                                ),
+                                if (user != null && user.role != 'admin') ...[
+                                  const SizedBox(height: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(alpha: 0.2),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(color: Colors.white.withValues(alpha: 0.35)),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(Icons.stars_rounded, color: Colors.white, size: 14),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          'Enrolled Level: ${user.level}',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
-                            SizedBox(height: 6),
-                            Text(
-                              'Explore our courses and\nstart your learning journey',
-                              style: TextStyle(
+                            Container(
+                              padding: const EdgeInsets.all(4),
+                              child: const Icon(
+                                Icons.notifications_none_rounded,
                                 color: Colors.white,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w500,
-                                height: 1.3,
+                                size: 32,
                               ),
                             ),
                           ],
-                        ),
-                        Container(
-                          padding: const EdgeInsets.all(4),
-                          child: const Icon(
-                            Icons.notifications_none_rounded,
-                            color: Colors.white,
-                            size: 32,
-                          ),
-                        ),
-                      ],
+                        );
+                      },
                     ),
                   ),
 
@@ -469,6 +544,32 @@ class _ExamScreenState extends State<ExamScreen> {
               fontWeight: FontWeight.w800,
               fontSize: 13,
               color: Color(0xFF0F172A),
+            ),
+          ),
+          const SizedBox(height: 4),
+
+          // Target Level Chip
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.9),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: btnColor.withValues(alpha: 0.4)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.workspace_premium_rounded, color: btnColor, size: 12),
+                const SizedBox(width: 3),
+                Text(
+                  exam != null ? exam.targetLevel : 'Level Exam',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: btnColor,
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 8),

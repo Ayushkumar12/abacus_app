@@ -38,23 +38,14 @@ class _MyClassScreenState extends State<MyClassScreen> {
     }
 
     try {
-      // 1. Fetch all quizzes and attempts from SQL
-      final allQuizzes = await _apiService.getQuizzes();
+      // 1. Fetch quizzes for user's level and attempts from SQL
+      final allQuizzes = await _apiService.getQuizzes(targetLevel: user.level);
       final attempts = await _apiService.getUserAttempts(user.id);
 
-      // 2. Filter quizzes that match the user's level/course
-      final String userLevel = user.level.toLowerCase();
-      final filteredQuizzes = allQuizzes.where((q) {
-        final String title = q.title.toLowerCase();
-        if (userLevel.contains('abacus') && title.contains('abacus')) return true;
-        if (userLevel.contains('vedic') && title.contains('vedic')) return true;
-        if (userLevel.contains('chess') && title.contains('chess')) return true;
-        if (userLevel.contains('rubik') && title.contains('rubik')) return true;
-        return false;
+      // 2. Filter quizzes that strictly match user's level
+      final userQuizzes = allQuizzes.where((q) {
+        return QuizModel.isStrictLevelMatch(user.level, q.targetLevel);
       }).toList();
-
-      // If user's level does not match standard keywords, fall back to showing all quizzes
-      final userQuizzes = filteredQuizzes.isNotEmpty ? filteredQuizzes : allQuizzes;
 
       // 3. Find unique quiz IDs that user has completed (score >= 70% of total questions)
       final completed = <int>{};
@@ -364,16 +355,41 @@ class _MyClassScreenState extends State<MyClassScreen> {
                                               color: Color(0xFF0F172A),
                                             ),
                                           ),
-                                          const SizedBox(height: 3),
-                                          Text(
-                                            quiz.description,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              color: Colors.grey.shade400,
-                                              fontWeight: FontWeight.bold,
-                                            ),
+                                          const SizedBox(height: 4),
+                                          Row(
+                                            children: [
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                                decoration: BoxDecoration(
+                                                  color: const Color(0xFFEFF6FF),
+                                                  borderRadius: BorderRadius.circular(6),
+                                                  border: Border.all(color: const Color(0xFFBFDBFE)),
+                                                ),
+                                                child: Text(
+                                                  quiz.targetLevel,
+                                                  style: const TextStyle(
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: Color(0xFF007AFF),
+                                                  ),
+                                                ),
+                                              ),
+                                              if (quiz.description.isNotEmpty) ...[
+                                                const SizedBox(width: 6),
+                                                Expanded(
+                                                  child: Text(
+                                                    quiz.description,
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 11,
+                                                      color: Colors.grey.shade400,
+                                                      fontWeight: FontWeight.bold,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
                                           ),
                                         ],
                                       ),

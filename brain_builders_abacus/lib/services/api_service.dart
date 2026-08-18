@@ -19,7 +19,7 @@ import '../models/user_model.dart';
 import '../providers/realtime_sync_provider.dart';
 
 class ApiService {
-  static const String _baseUrl = 'https://app2.brainbuilderchess.com/api';
+  static const String _baseUrl = 'https://back.brainbuilderchess.com/abacus-api';
 
   static final ApiService _instance = ApiService._internal();
   factory ApiService() => _instance;
@@ -29,13 +29,46 @@ class ApiService {
   static String formatUrl(String? rawUrl) {
     if (rawUrl == null || rawUrl.trim().isEmpty) return '';
     var url = rawUrl.trim();
-    if (url.startsWith('/uploads/') || url.startsWith('uploads/')) {
-      final baseHost = ApiService().baseUrl.endsWith('/api')
-          ? ApiService().baseUrl.substring(0, ApiService().baseUrl.length - 4)
-          : ApiService().baseUrl;
-      final relative = url.startsWith('/') ? url : '/$url';
-      url = '$baseHost$relative';
+
+    // If it's an external third-party image host (Unsplash, etc.), keep as is
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      final uri = Uri.tryParse(url);
+      if (uri != null) {
+        final host = uri.host.toLowerCase();
+        if (!host.contains('localhost') &&
+            !host.contains('127.0.0.1') &&
+            !host.contains('103.190.93.169') &&
+            !host.contains('brainbuilderchess.com')) {
+          return url;
+        }
+      }
     }
+
+    // Replace internal / legacy host patterns with canonical HTTPS domain
+    url = url.replaceAll(RegExp(r'https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?', caseSensitive: false), 'https://back.brainbuilderchess.com')
+             .replaceAll(RegExp(r'https?:\/\/app2\.brainbuilderchess\.com(:\d+)?', caseSensitive: false), 'https://back.brainbuilderchess.com')
+             .replaceAll(RegExp(r'https?:\/\/103\.190\.93\.169(:\d+)?', caseSensitive: false), 'https://back.brainbuilderchess.com');
+
+    // Canonicalize API prefix
+    if (url.contains('/api/')) {
+      url = url.replaceAll('/abacus-api/', '/api/')
+               .replaceFirst('/api/', '/abacus-api/');
+    }
+
+    // Canonicalize uploads prefix
+    if (url.contains('/uploads/')) {
+      url = url.replaceAll('/abacus-uploads/', '/uploads/')
+               .replaceFirst('/uploads/', '/abacus-uploads/');
+    } else if (url.startsWith('uploads/')) {
+      url = 'https://back.brainbuilderchess.com/abacus-uploads/${url.substring(8)}';
+    }
+
+    // Ensure absolute HTTPS URL
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      final relative = url.startsWith('/') ? url : '/$url';
+      url = 'https://back.brainbuilderchess.com$relative';
+    }
+
     return url;
   }
 
@@ -269,6 +302,7 @@ class ApiService {
 
   // --- Quizzes API ---
   Future<List<QuizModel>> getQuizzes({int? courseId, String? type, String? targetLevel}) async {
+    final headers = await _getHeaders();
     final params = <String>[];
     if (courseId != null) params.add('course_id=$courseId');
     if (type != null && type.isNotEmpty) params.add('type=$type');
@@ -278,7 +312,7 @@ class ApiService {
     if (params.isNotEmpty) {
       url += '?${params.join('&')}';
     }
-    final response = await http.get(Uri.parse(url));
+    final response = await http.get(Uri.parse(url), headers: headers);
     if (response.statusCode == 200) {
       final List<dynamic> data = jsonDecode(response.body);
       return data.map((e) => QuizModel.fromJson(e)).toList();
@@ -296,7 +330,17 @@ class ApiService {
       final List<dynamic> data = jsonDecode(response.body);
       return data.map((e) => QuestionModel.fromJson(e)).toList();
     }
-    throw Exception('Failed to load quiz questions');
+    if (response.statusCode == 403 || response.statusCode == 400 || response.statusCode == 404) {
+      try {
+        final errJson = jsonDecode(response.body);
+        if (errJson['error'] != null) {
+          throw Exception(errJson['error']);
+        }
+      } catch (e) {
+        if (e is Exception) rethrow;
+      }
+    }
+    throw Exception('Failed to load quiz questions (Status: ${response.statusCode})');
   }
 
   // --- Gallery API ---
