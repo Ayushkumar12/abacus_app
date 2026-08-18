@@ -1,9 +1,18 @@
+// Global Process Crash Protection
+process.on('uncaughtException', (err) => {
+  console.error('[CRITICAL] Uncaught Exception in Abacus Server:', err);
+});
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('[CRITICAL] Unhandled Rejection at:', promise, 'reason:', reason);
+});
+
 const express = require('express');
 const cors = require('cors');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const path = require('path');
 const fs = require('fs');
+const rateLimit = require('express-rate-limit');
 require('dotenv').config();
 
 const db = require('./db');
@@ -12,9 +21,31 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 const JWT_SECRET = process.env.JWT_SECRET || 'supersecretbrainbuilderskey123';
 
+app.set('trust proxy', 1);
 app.use(cors());
-app.use(express.json({ limit: '2000mb' }));
-app.use(express.urlencoded({ limit: '2000mb', extended: true }));
+app.use(express.json({ limit: '25mb' }));
+app.use(express.urlencoded({ limit: '25mb', extended: true }));
+
+// Global Rate Limiter
+const globalLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000,
+  max: 400,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests from this IP, please try again in a minute.' }
+});
+app.use('/api/', globalLimiter);
+
+// Strict Rate Limiter for Login/Register
+const authLimiter = rateLimit({
+  windowMs: 1 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many authentication attempts from this IP, please try again in a minute.' }
+});
+app.use('/api/auth/login', authLimiter);
+app.use('/api/auth/register', authLimiter);
 
 const uploadsDir = path.join(__dirname, 'uploads');
 if (!fs.existsSync(uploadsDir)) {
@@ -24,7 +55,20 @@ app.use('/uploads', express.static(uploadsDir));
 
 let broadcast = (data) => {};
 
-app.get('/', (req, res) => res.send('Brain Builders Abacus Backend is running.'));
+const adminDistDir = path.resolve(__dirname, '../../admin_site/dist');
+if (fs.existsSync(adminDistDir)) {
+  app.use('/admin', express.static(adminDistDir));
+  app.get(['/admin', '/admin/*'], (req, res) => {
+    res.sendFile(path.join(adminDistDir, 'index.html'));
+  });
+}
+
+app.get('/', (req, res) => {
+  if (fs.existsSync(adminDistDir)) {
+    return res.redirect('/admin');
+  }
+  res.send('Brain Builders Abacus Backend is running.');
+});
 
 // Helper middleware to verify JWT
 const authenticateToken = (req, res, next) => {
@@ -1291,20 +1335,20 @@ async function seedData() {
       await db.query("ALTER TABLE quizzes ADD COLUMN is_results_published TINYINT(1) DEFAULT 0");
     } catch (_) {}
 
-    // A. Seed default users
+    // A. Seed default users (ONLY Admin User and Test Student User)
     const [users] = await db.query('SELECT id FROM users LIMIT 1');
     if (users.length === 0) {
-      console.log('Seeding default users...');
+      console.log('Seeding default users (Admin and Test Student only)...');
       const adminHash = await bcrypt.hash('admin123', 10);
       const studentHash = await bcrypt.hash('student123', 10);
       
       await db.query(
-        `INSERT INTO users (full_name, email, phone, level, password, role) VALUES 
-        ('Admin User', 'admin@brainbuilders.com', '+919999999999', 'Master', ?, 'admin'),
-        ('Arjun Sharma', 'student@brainbuilders.com', '+918888888888', 'Abacus Level 2', ?, 'student')`,
+        `INSERT INTO users (full_name, email, phone, level, password, role, status) VALUES 
+        ('Admin User', 'admin@brainbuilders.com', '+919999999999', 'Master', ?, 'admin', 'approved'),
+        ('Test Student User', 'student@brainbuilders.com', '+918888888888', 'Level 1 (Junior)', ?, 'student', 'approved')`,
         [adminHash, studentHash]
       );
-      console.log('Users seeded.');
+      console.log('Users seeded successfully (Admin User and Test Student User only).');
     }
 
     // B. Seed default courses
@@ -1319,70 +1363,6 @@ async function seedData() {
         (4, 'Rubik\\'s Cube', 'Master pattern recognition, algorithms, and cognitive agility by solving 3x3 cubes.', 'rubiks_cube')`
       );
       console.log('Courses seeded.');
-    }
-
-    // C. Seed default announcements
-    const [announcements] = await db.query('SELECT id FROM announcements LIMIT 1');
-    if (announcements.length === 0) {
-      console.log('Seeding default announcements...');
-      await db.query(
-        `INSERT INTO announcements (title, content, date_str) VALUES 
-        ('Abacus Competition 2026', 'National Abacus Competition is scheduled for next month. Register on or before May 15th to participate.', '30 May 2026'),
-        ('Abacus Championship Awards', 'Announcing the winners of the local level championship. Arjun secured the first rank in Level 2 calculation speed!', '25 May 2026')`
-      );
-      console.log('Announcements seeded.');
-    }
-
-    // D. Seed default quizzes & exams
-    const [quizzes] = await db.query('SELECT id FROM quizzes LIMIT 1');
-    if (quizzes.length === 0) {
-      console.log('Seeding default quizzes & exams...');
-      await db.query(
-        `INSERT INTO quizzes (id, course_id, title, description, time_limit, type, target_level, is_active) VALUES 
-        (1, 1, 'Abacus Level 2 Practice', 'Solve basic arithmetic operations using abacus methods. 10 questions.', 120, 'practice', 'Abacus Level 2', 1),
-        (2, 2, 'Vedic Math Practice', 'Practice fast multiplication tricks using Vedic formulas. 10 questions.', 120, 'practice', 'All Levels', 1),
-        (3, 1, 'Abacus Level Test Exam', 'Official exam test for Abacus Level 2 certification.', 180, 'exam', 'Abacus Level 2', 1),
-        (4, 2, 'Speed Test Exam', 'Speed arithmetic evaluation exam for all levels.', 150, 'exam', 'All Levels', 1),
-        (5, 3, 'Mock Test Exam', 'Comprehensive mock examination test.', 240, 'exam', 'Abacus Level 2', 0),
-        (6, 4, 'Championship Test Exam', 'National championship qualification exam.', 300, 'exam', 'Abacus Level 2', 0)`
-      );
-
-      // Seed questions
-      await db.query(
-        `INSERT INTO questions (quiz_id, question_text, option_a, option_b, option_c, option_d, correct_option) VALUES 
-        (1, 'What is the sum of 5 and 3 in Abacus standard bead counting?', '7', '8', '9', '6', 'B'),
-        (1, 'Add beads: 2 + 2 + 5 - 3 = ?', '5', '6', '7', '4', 'B'),
-        (1, 'A bead on the upper deck of an abacus represents which numerical value?', '1', '5', '10', '0', 'B'),
-        (1, 'What is 10 + 25 - 15?', '10', '15', '20', '25', 'C'),
-        (1, 'Calculate: 15 + 4 - 3 + 2', '18', '19', '17', '16', 'A'),
-        
-        (2, 'Multiply 11 x 11 using Vedic maths shortcuts:', '111', '121', '131', '141', 'B'),
-        (2, 'Using the Ekadhikena Purvena method, what is the square of 25?', '525', '625', '650', '225', 'B'),
-        (2, 'Solve 99 x 98 using base 100 subtraction method:', '9702', '9602', '9802', '9704', 'A'),
-        
-        (3, 'Abacus Exam: 45 + 55 - 20 = ?', '70', '80', '90', '100', 'B'),
-        (3, 'Abacus Exam: Multiply 12 x 5 on mental abacus:', '50', '60', '70', '80', 'B'),
-
-        (4, 'Speed Exam: What is 15 x 12?', '180', '160', '170', '190', 'A'),
-        (4, 'Speed Exam: Square of 35 is?', '1225', '1215', '1235', '1245', 'A'),
-
-        (5, 'Mock Exam Q1: Strategic move in chess notation e4 is?', 'King pawn', 'Queen pawn', 'Knight', 'Bishop', 'A'),
-
-        (6, 'Championship Q1: What is the minimum moves to solve a 3x3 Rubik cube state?', '20', '18', '25', '30', 'A')`
-      );
-      console.log('Quizzes and exams seeded.');
-    }
-
-    // E. Seed default gallery
-    const [gallery] = await db.query('SELECT id FROM gallery LIMIT 1');
-    if (gallery.length === 0) {
-      console.log('Seeding default gallery...');
-      await db.query(
-        `INSERT INTO gallery (image_url, caption) VALUES 
-        ('https://images.unsplash.com/photo-1543002588-bfa74002ed7e?auto=format&fit=crop&q=80&w=400', 'Children practicing abacus calculations together.'),
-        ('https://images.unsplash.com/photo-1497633762265-9d179a990aa6?auto=format&fit=crop&q=80&w=400', 'Our classroom learning library and study guides.')`
-      );
-      console.log('Gallery seeded.');
     }
 
   } catch (err) {
@@ -1411,9 +1391,24 @@ wss.on('connection', (ws) => {
   clients.add(ws);
   console.log(`Client connected. Total clients: ${clients.size}`);
   
+  ws.on('error', (err) => {
+    console.error('[Abacus WS Client Error]:', err?.message || err);
+  });
+
   ws.on('close', () => {
     clients.delete(ws);
     console.log(`Client disconnected. Total clients: ${clients.size}`);
+  });
+});
+
+// Global Express Error Handler Middleware
+app.use((err, req, res, next) => {
+  console.error('[Abacus Global Express Error]:', err);
+  if (res.headersSent) {
+    return next(err);
+  }
+  res.status(err.status || 500).json({
+    error: err.message || 'Internal Server Error'
   });
 });
 
